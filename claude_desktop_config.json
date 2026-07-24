@@ -1,0 +1,42 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github"
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      }
+    },
+    "filesystem": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/home/labuser/Desktop/AI agent"
+      ]
+    },
+    "sqlite": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-sqlite",
+        "/home/labuser/Desktop/AI agent/agents.db"
+      ]
+    },
+    "memory": {
+      "command": "node",
+      "args": [
+        "/home/labuser/Desktop/AI agent/mcp_server_memory.js"
+      ]
+    },
+    "custom-agents": {
+      "command": "python",
+      "args": [
+        "/home/labuser/Desktop/AI agent/mcp_server_agents.py"
+      ]
+    }
+  }
+}
