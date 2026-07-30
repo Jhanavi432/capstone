@@ -1,495 +1,297 @@
-# End-to-End AI Agent CLI
+# ClaimFlow AI
 
-A production-ready CLI tool for building and running AI agents with Google Gemini. Includes 3 runnable agents (logistics, insurance, banking) and comprehensive learning materials.
+A production-grade, multi-agent insurance claims processing platform powered by Claude AI, MCP servers, and Postgres.
 
 ```
-📦 Package Tracking        📋 Insurance Claims       💳 Banking & Transfers
-🤖 Agent Loop: 40+ lines   ✅ Schema Validation      📊 Multi-turn Sessions
-💡 Tutorial Included       🔧 Easy Extension        🛡️ Safe & Typed
+📋 Submit Claim → 🤖 4-Stage Agent Loop → 📊 Decision Made
 ```
 
----
+## Overview
 
-## Quick Start (60 seconds)
+ClaimFlow AI automates insurance claim processing through a coordinated team of specialized agents:
 
-### 1. Clone & Install
+1. **Intake Agent** — Extracts claimant, policy, and incident information
+2. **Policy Validation Agent** — Verifies coverage using RAG policy search
+3. **Fraud Risk Agent** — Assesses fraud risk and red flags
+4. **Decision Agent** — Makes final approval/denial decision
+
+Each agent has access to MCP-backed tools:
+- **Document Server** — Parse and extract claim documents
+- **Database Server** — Store and retrieve claim data
+- **RAG Server** — Search policy documents semantically
+
+All decisions are fully audited with turn-by-turn traces.
+
+## Quick Start
+
+### Prerequisites
+- Docker & Docker Compose
+- ANTHROPIC_API_KEY environment variable set
+
+### Run Locally (Recommended)
 
 ```bash
-cd /home/labuser/Desktop/AI\ agent
+cd infra/docker
 
-# Option A: No API key needed (simulated mode)
-python cli.py --list-agents
+# Copy .env template
+cp ../../.env.example .env
+# Edit .env with your ANTHROPIC_API_KEY
 
-# Option B: With Gemini API (real LLM)
-pip install -r requirements.txt
-export GEMINI_API_KEY=your_api_key
-python cli.py logistics "Where is SHIP-8842?"
+# Start all services
+docker-compose up --build
 ```
 
-### 2. Run Examples
+Once running:
+- **API**: http://localhost:8000 (FastAPI)
+- **Dashboard**: http://localhost:8501 (Streamlit)
+- **Postgres**: localhost:5432 (claimflow/claimflow)
+
+### Test with curl
 
 ```bash
-# Simulated (no API, instant)
-python cli.py logistics "Where is my package SHIP-8842?" --simulated
-python cli.py insurance "Check claim CLM-3321" --simulated
-python cli.py banking "Transfer $200 from checking to savings" --simulated
+# Health check
+curl http://localhost:8000/health
 
-# Gemini (requires API key)
-python cli.py logistics "Where is my package?"  # Uses real Gemini
-python cli.py --list-agents  # Show all agents
-python cli.py logistics --info  # Show tools for logistics agent
+# Submit a claim
+curl -X POST http://localhost:8000/claims \
+  -H "Content-Type: application/json" \
+  -d '{
+    "claimant_name": "John Doe",
+    "claimant_email": "john@example.com",
+    "policy_number": "POL-12345",
+    "incident_description": "Car accident on Main St",
+    "claim_amount": 5000,
+    "incident_date": "2024-08-01",
+    "incident_location": "Main and Oak"
+  }'
+
+# Get claim status
+curl http://localhost:8000/claims/{claim_id}
+
+# Get claim audit log
+curl http://localhost:8000/claims/{claim_id}/audit
+
+# List all claims
+curl http://localhost:8000/claims
 ```
 
-### 3. Get Your API Key
+## Architecture
 
-1. Go to https://aistudio.google.com/app/apikeys
-2. Click "Create API Key"
-3. Copy and paste into your terminal:
-   ```bash
-   export GEMINI_API_KEY=xyz...abc
-   ```
-
----
-
-## How It Works
-
-### The Agent Loop (5 Steps)
-
-Every agent runs this cycle:
+### Directory Structure
 
 ```
-User Input
-    ↓
-[LLM Thinks] "I should call lookup_shipment"
-    ↓
-[Execute Tool] lookup_shipment(shipment_id="SHIP-8842")
-    ↓
-[Observe Result] {"status": "in_transit", "eta": "Aug 2"}
-    ↓
-[Generate Response] "Your package is in Chicago, arriving Aug 2"
+AI-agent/
+├── agent_framework.py       # Tool/Agent/Turn/ToolStatus (reused)
+├── claude_framework.py      # Claude API ReAct loop (reused)
+│
+├── app/                     # FastAPI backend
+│   ├── main.py              # App factory + MCP startup
+│   ├── config.py            # Settings
+│   ├── schemas.py           # Pydantic models
+│   ├── api/
+│   │   ├── health.py
+│   │   └── claims.py        # Claim endpoints
+│   └── db/
+│       ├── models.py        # SQLAlchemy ORM
+│       └── session.py       # Engine/session
+│
+├── agents/                  # Specialized agent subclasses
+│   ├── base.py              # ClaimState + finalize-tool factory
+│   ├── intake_agent.py
+│   ├── policy_validation_agent.py
+│   ├── fraud_risk_agent.py
+│   └── decision_agent.py
+│
+├── orchestrator/            # Multi-agent orchestration
+│   ├── claim_orchestrator.py  # Runs 4 agents in sequence
+│   ├── mcp_adapter.py         # MCP ← → Tool bridging
+│   └── audit.py               # Postgres + JSONL audit logging
+│
+├── mcp_servers/             # Real MCP stdio servers
+│   ├── document_server.py    # parse_claim_document, list_documents
+│   ├── database_server.py    # CRUD + audit log ops
+│   └── rag_server.py         # search_policy_docs via chromadb
+│
+├── dashboard/               # Streamlit UI
+│   ├── streamlit_app.py     # Extended from original
+│   ├── api_client.py        # FastAPI client
+│   └── components/          # Claim form, trace viewer, metrics
+│
+├── db_init/
+│   └── schema.sql           # Postgres DDL
+│
+├── infra/docker/
+│   ├── Dockerfile.api
+│   ├── Dockerfile.dashboard
+│   └── docker-compose.yml
+│
+├── tests/                   # Unit tests
+├── data/policy_docs/        # Sample policies for RAG
+└── legacy/                  # Archived prototypes
 ```
 
-This is called **ReAct** (Reason + Act).
+### Data Model
 
-### Files & Architecture
+**claims** — main claim record
+- claim_number, status, claimant_name, policy_number, incident_description
+- coverage_valid, coverage_limit, coverage_deductible, coverage_details (jsonb)
+- risk_score, risk_flags (jsonb)
+- decision (approved/denied/pending), decision_amount, decision_rationale
 
-```
-cli.py                    ← Main CLI entry point
-├─ Agent definitions      ← Tour agents (logistics, insurance, banking)
-└─ CMD functions          ← run_agent(), list_agents(), etc.
+**claim_documents** — uploaded claim files
+- filename, document_type, storage_path, extracted_text, extracted_fields (jsonb)
 
-agent_framework.py        ← Core classes (Tool, Agent, Turn, SimulatedLLM)
-gemini_framework.py       ← GeminiAgent (Gemini API integration)
-requirements.txt          ← Python dependencies
-LEARNING.md              ← Deep dive on agent concepts (READ THIS!)
-```
+**audit_log** — every tool call and decision
+- claim_id, agent_name, turn_number, tool_name, tool_args, tool_status, tool_result, agent_thought
 
----
+**claim_state_snapshots** — state after each stage (for dashboard + resumability)
+- claim_id, stage, state_json (jsonb)
 
-## Understanding the Code
+## API Reference
 
-### Tool Definition
+### POST /claims
+Submit a new claim and start processing.
 
-Tools are functions the agent can call. Define with schema:
-
-```python
-Tool(
-    name="lookup_shipment",
-    description="Look up shipment status",
-    input_schema={
-        "type": "object",
-        "properties": {
-            "shipment_id": {"type": "string"}
-        },
-        "required": ["shipment_id"],
-    },
-    handler=lookup_shipment,  # Python function
-)
-```
-
-**Key idea**: Schema tells the LLM what parameters are needed + types.
-
-### Agent Loop (Simplified)
-
-From `gemini_framework.py`:
-
-```python
-def run(user_input, max_turns=5):
-    for turn in range(max_turns):
-        # 1. Send to Gemini with tools
-        response = gemini.generate_content(
-            messages=history,
-            tools=[tool definitions]
-        )
-
-        # 2. Parse thought + tool calls
-        thought = response.text
-        tool_calls = response.tool_calls
-
-        # 3. Execute each tool
-        for call in tool_calls:
-            result = call.handler(**call.args)
-
-        # 4. Add results to history
-        history.append(("assistant", response))
-        history.append(("user", f"Results: {result}"))
-
-        # 5. Stop if no more tools or max turns
-        if not tool_calls or turn >= max_turns:
-            return response
-```
-
-### Simulated vs Gemini
-
-| Mode | How it works | When to use |
-|------|-------------|-----------|
-| **Simulated** | Keyword matching (no API) | Testing, learning, no API key |
-| **Gemini** | Real LLM with function calling | Production, complex queries |
-
-Use `--simulated` flag to run without API key.
-
----
-
-## CLI Commands
-
-### Run an Agent
-
-```bash
-python cli.py <agent> "<query>" [--simulated] [--info]
-```
-
-**Examples:**
-```bash
-# Logistics
-python cli.py logistics "Where is SHIP-8842?" --simulated
-
-# Insurance
-python cli.py insurance "Check claim CLM-3321" --simulated
-
-# Banking
-python cli.py banking "What's my balance?" --simulated
-```
-
-### List Agents
-
-```bash
-python cli.py --list-agents
-```
-
-Output:
-```
-🤖 Available Agents:
-
-  LOGISTICS
-    Track shipments and view delivery estimates
-    Tools: lookup_shipment, get_estimated_delivery
-
-  INSURANCE
-    Check insurance claims and policy coverage
-    Tools: get_claim_status, check_policy_coverage
-
-  BANKING
-    Check account balance and transfer funds
-    Tools: get_account_balance, transfer_funds
-```
-
-### Show Agent Details
-
-```bash
-python cli.py logistics --info
-```
-
-Shows full tool schemas and capabilities.
-
-### Install Gemini
-
-```bash
-python cli.py --install-gemini
-```
-
-Shows step-by-step setup instructions.
-
----
-
-## Examples
-
-### 1️⃣ Logistics Agent
-
-```bash
-$ python cli.py logistics "Where is my package SHIP-8842?" --simulated
-
-🤖 Running logistics agent...
-
-Turn 1: Where is my package SHIP-8842?
-  Thought: I should look up the shipment status for SHIP-8842.
-  Tool Call: lookup_shipment({"shipment_id": "SHIP-8842"})
-    → lookup_shipment: success
-       Result: {
-        "status": "in_transit",
-        "current_location": "Chicago, IL",
-        "eta": "2024-08-02"
-       }
-
-✅ Response: Based on the results: [...]
-📊 Metrics: Turns: 1, LM Calls: 1, Tool Calls: 1, Success Rate: 100%
-```
-
-### 2️⃣ Insurance Agent
-
-```bash
-$ python cli.py insurance "Check claim CLM-3321" --simulated
-
-Turn 1: What is the status of claim CLM-3321?
-  Thought: I should check the status of claim CLM-3321.
-  Tool Call: get_claim_status({"claim_id": "CLM-3321"})
-    → get_claim_status: success
-       Result: {
-        "status": "under_review",
-        "amount": 5000,
-        "submitted_date": "2024-07-15"
-       }
-
-✅ Response: Based on the results: [...]
-📊 Success Rate: 100%
-```
-
-### 3️⃣ Banking Agent
-
-```bash
-$ python cli.py banking "Transfer \$200" --simulated
-
-Turn 1: Transfer $200 from checking to savings
-  Thought: I should transfer $200.0 between accounts.
-  Tool Call: transfer_funds({...})
-    → transfer_funds: success
-       Result: {
-        "transaction_id": "TXN-12345",
-        "amount": 200.0,
-        "status": "success"
-       }
-
-✅ Response: Based on the results: [...]
-📊 Success Rate: 100%
-```
-
----
-
-## Adding New Agents
-
-### Step 1: Write Tool Handlers
-
-```python
-def my_tool_handler(param1: str) -> dict:
-    """Do something with param1."""
-    return {"result": "..."}
-```
-
-### Step 2: Define Tool
-
-```python
-my_tool = Tool(
-    name="my_tool",
-    description="What it does",
-    input_schema={
-        "type": "object",
-        "properties": {
-            "param1": {"type": "string"}
-        },
-        "required": ["param1"],
-    },
-    handler=my_tool_handler,
-)
-```
-
-### Step 3: Add to AGENTS Dict
-
-```python
-AGENTS["my_agent"] = {
-    "description": "What this agent does",
-    "system_prompt": "You are a helpful agent for X",
-    "tools": [my_tool, other_tool],
+**Request:**
+```json
+{
+  "claimant_name": "string",
+  "claimant_email": "string (optional)",
+  "policy_number": "string",
+  "incident_description": "string",
+  "claim_amount": 5000.00,
+  "incident_date": "2024-08-01 (optional)",
+  "incident_location": "string (optional)"
 }
 ```
 
-### Step 4: Test
+**Response:** ClaimResponse (includes claim_id, status, all extracted fields, decision)
+
+### GET /claims
+List all claims (paginated).
+
+**Query params:**
+- `skip`: int (default 0)
+- `limit`: int (default 50)
+
+### GET /claims/{claim_id}
+Retrieve a specific claim.
+
+### GET /claims/{claim_id}/audit
+Get the full audit log (tool calls, decisions, trace) for a claim.
+
+### GET /health
+Health check (MCP servers status).
+
+## Configuration
+
+Create a `.env` file from `.env.example`:
 
 ```bash
-python cli.py my_agent "Your query" --simulated
+cp .env.example .env
 ```
 
----
+**Required:**
+- `ANTHROPIC_API_KEY` — Claude API key from https://console.anthropic.com/keys
 
-## Architecture Deep Dive
+**Optional:**
+- `CLAUDE_MODEL` — Model to use (default: claude-sonnet-5)
+- `DATABASE_URL` — Postgres DSN (default: postgresql://claimflow:claimflow@localhost:5432/claimflow)
+- `DEBUG` — Enable debug logging (default: false)
 
-### File Breakdown
+## Testing
 
-**cli.py**
-- Main entry point
-- Defines agents & tools
-- CLI argument parsing
-- Command handlers
+### Unit Tests
 
-**agent_framework.py**
-- `Tool`: Schema validation, execution
-- `Agent`: Base class, history tracking, metrics
-- `Turn`: Records each perceive→act cycle
-- `SimulatedLLM`: Keyword-matching LLM for testing
-
-**gemini_framework.py**
-- `GeminiAgent`: Extends Agent with Gemini API
-- Manages conversation history
-- Parses tool calls from Gemini response
-- Runs multi-turn loops
-
-### Class Hierarchy
-
-```
-Agent (base)
-├── Properties
-│   ├── name: str
-│   ├── tools: dict[str, Tool]
-│   ├── history: list[Turn]
-│   └── system_prompt: str
-├── Methods
-│   ├── run(input) → str
-│   ├── log_turn(turn)
-│   ├── get_metrics() → dict
-│   └── print_trace()
-│
-└── GeminiAgent (extends Agent)
-    ├── Additional Methods
-    │   ├── setup_gemini()
-    │   ├── _build_tool_definitions()
-    │   ├── _extract_text(response)
-    │   ├── _extract_tool_calls(response)
-    │   └── _estimate_tokens(messages, response)
+```bash
+pip install -r requirements.txt
+pytest tests/
 ```
 
----
+Tests cover:
+- MCP adapter (tool wrapping)
+- Claim orchestrator (stage sequencing)
+- ClaimState validation
 
-## Metrics Explained
+### Manual Testing
 
-After each agent run, you see:
+1. **Start the system:** `docker-compose up`
+2. **Submit a claim** via dashboard or curl
+3. **Watch the trace** — each agent's reasoning is logged in real-time
+4. **Query the audit log** to see every tool call
+5. **Verify Postgres** — inspect claims, audit_log, claim_state_snapshots tables
 
+## Phase 1 Roadmap (Not in Phase 0 MVP)
+
+- **CRM MCP Server** — claimant history and prior claims lookups
+- **Analytics MPC Server** — claims-by-status, payout trends, fraud flags
+- **RBAC** — adjuster/supervisor/auditor roles with FastAPI dependencies
+- **OpenTelemetry** — distributed tracing for production observability
+- **Kubernetes** — orchestrate workers, databases, and MCP servers at scale
+- **CI/CD** — GitHub Actions for lint, test, build, deploy
+
+## Development
+
+### Add a New Tool to an Agent
+
+1. Create a handler function returning a dict
+2. Wrap in an MCP server or define as an agent-local Tool
+3. Add to the agent's tools list
+
+### Add a New Agent Stage
+
+1. Create `agents/new_stage_agent.py` subclass of ClaudeAgent
+2. Add to the orchestrator's `run_claim()` sequence
+3. Define stage-specific tools
+
+### Run Without Docker
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Set env vars
+export ANTHROPIC_API_KEY=sk-...
+export DATABASE_URL=postgresql://user:pass@localhost:5432/claimflow
+
+# Start Postgres separately (or use 'docker run postgres:15')
+# Then run:
+python -m uvicorn app.main:app --reload
+streamlit run dashboard/streamlit_app.py
 ```
-📊 Metrics:
-   Turns: 1                    ← Number of perceive→act cycles
-   LM Calls: 1                 ← How many times you called Gemini
-   Tool Calls: 1               ← How many tools the agent invoked
-   Success Rate: 100%          ← % of turns where tools succeeded
-```
 
-Use these to:
-- **Monitor cost**: LM Calls × (cost per call)
-- **Debug efficiency**: Too many turns = agent looping
-- **Track reliability**: Success rate drops = something broke
+## Reused Patterns from Prototype
 
----
+This system builds on proven patterns from the original AI-agent prototype:
+
+- **Tool & Agent classes** (`agent_framework.py`) — no rewrite, just extended
+- **ReAct loop** (`claude_framework.py`) — same reason→act→observe cycle
+- **Validation & metrics** — same Turn tracking and success rate calculations
+- **Simulated vs real LLM** — SimulatedLLM still available for testing
+
+See `legacy/README.md` for the original prototype and `legacy/docs/LEARNING.md` for agent concepts.
 
 ## Troubleshooting
 
-### "ModuleNotFoundError: No module named 'google.generativeai'"
+### "Database not available"
+- Ensure Postgres container is running: `docker-compose ps`
+- Check DATABASE_URL in .env
 
-Install Gemini:
-```bash
-pip install -r requirements.txt
-# or
-pip install google-generativeai
-```
+### "ANTHROPIC_API_KEY not set"
+- Set it in `.env` and rebuild: `docker-compose up --build`
 
-### "GEMINI_API_KEY not set"
+### MCP server fails to launch
+- Check the server logs: `docker-compose logs api`
+- Ensure `mcp` package is installed: `pip install -r requirements.txt`
 
-Get an API key and set it:
-```bash
-export GEMINI_API_KEY=your_key_here
-# On Windows:
-set GEMINI_API_KEY=your_key_here
-```
-
-### "Tool 'xyz' not found"
-
-Check available tools:
-```bash
-python cli.py <agent> --info
-```
-
-### Agent Always Returns Same Response
-
-You're using `--simulated`. In simulated mode, the agent uses keyword matching (not a real LLM). This is intentional. For real responses:
-```bash
-# Remove --simulated flag
-python cli.py logistics "Where is SHIP-8842?"  # Uses Gemini
-```
-
-### "Tool call validation failed"
-
-The agent is calling a tool with wrong argument types. Check the schema:
-```bash
-python cli.py <agent> --info
-```
-
----
-
-## Learning Path
-
-1. **Run the 3 example agents** (5 min)
-   ```bash
-   python cli.py logistics "Where is SHIP-8842?" --simulated
-   python cli.py insurance "Check CLM-3321" --simulated
-   python cli.py banking "Transfer $200" --simulated
-   ```
-
-2. **Read LEARNING.md** (30 min)
-   - Agent concept
-   - Tool definitions
-   - LLM loop
-   - Metrics
-
-3. **Explore the code** (30 min)
-   - Read `agent_framework.py` → understand Tool & Agent
-   - Read `gemini_framework.py` → understand LLM loop
-   - Read `cli.py` → understand how to add agents
-
-4. **Add a new tool** (15 min)
-   - Write a handler function
-   - Define the Tool with schema
-   - Add to an existing agent
-   - Test with `--simulated`
-
-5. **Add a new agent** (15 min)
-   - Create handler functions
-   - Define tools
-   - Add to AGENTS dict
-   - Test with `--simulated`
-
-6. **Deploy** (1 hour)
-   - Option A: Web server (Flask/FastAPI)
-   - Option B: Discord bot
-   - Option C: Slack bot
-   - Option D: Cloud function
-
----
-
-## Next Steps
-
-- [ ] Run all 3 agents with `--simulated`
-- [ ] Get a Gemini API key and test with real LLM
-- [ ] Read LEARNING.md for deep dive
-- [ ] Add a new tool to an existing agent
-- [ ] Create a new agent for your domain
-- [ ] Deploy as a web service or bot
-
----
-
-## Resources
-
-- **Google Gemini Docs**: https://ai.google.dev/gemini-api
-- **JSON Schema Guide**: https://json-schema.org/
-- **ReAct Paper**: https://arxiv.org/abs/2210.03629 (the agent concept)
-- **Function Calling**: https://ai.google.dev/docs/function_calling
-
----
+### Claim processing hangs
+- Check API logs: `docker-compose logs api`
+- Verify Claude API access: try the health endpoint first
 
 ## License
 
 MIT. Build on it! 🚀
+
+## Questions?
+
+See the original learning materials in `legacy/docs/LEARNING.md` for deep dives on agent concepts, tool schemas, and the ReAct loop.

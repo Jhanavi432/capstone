@@ -20,10 +20,10 @@ class ClaudeAgent(Agent):
         name: str,
         tools: list[Tool],
         system_prompt: str = "",
-        model: str = "claude-opus-4-8"
+        model: str | None = None
     ):
         super().__init__(name, tools, system_prompt)
-        self.model_name = model
+        self.model_name = model or os.getenv("CLAUDE_MODEL", "claude-sonnet-5")
         self.setup_claude()
 
     def setup_claude(self) -> None:
@@ -156,7 +156,7 @@ class ClaudeAgent(Agent):
         return tool_calls
 
 
-def query(user_input: str, tools: list[Tool], system_prompt: str = "", model: str = "claude-opus-4-8") -> str:
+def query(user_input: str, tools: list[Tool], system_prompt: str = "", model: str | None = None) -> str:
     """Convenience function: single-turn agent query."""
     agent = ClaudeAgent("Agent", tools, system_prompt, model)
     return agent.run(user_input, max_turns=1)

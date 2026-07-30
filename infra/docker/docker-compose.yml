@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: claimflow-postgres
+    environment:
+      POSTGRES_USER: claimflow
+      POSTGRES_PASSWORD: claimflow
+      POSTGRES_DB: claimflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ${PWD}/db_init/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claimflow -d claimflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI Backend
+  api:
+    build:
+      context: ${PWD}
+      dockerfile: infra/docker/Dockerfile.api
+    container_name: claimflow-api
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5}
+      DATABASE_URL: postgresql://claimflow:claimflow@postgres:5432/claimflow
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      DEBUG: ${DEBUG:-false}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ${PWD}:/app
+      - /app/.venv
+      - /app/__pycache__
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Streamlit Dashboard
+  dashboard:
+    build:
+      context: ${PWD}
+      dockerfile: infra/docker/Dockerfile.dashboard
+    container_name: claimflow-dashboard
+    environment:
+      API_BASE_URL: http://api:8000
+      DEBUG: ${DEBUG:-false}
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ${PWD}:/app
+      - /app/.venv
+      - /app/__pycache__
+
+volumes:
+  postgres_data:
+
+networks:
+  default:
+    name: claimflow-network
