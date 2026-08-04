@@ -31,9 +31,13 @@ class Settings(BaseSettings):
     # Debug
     debug: bool = os.getenv("DEBUG", "false").lower() == "true"
 
+    # Mock mode (for testing without API key)
+    mock_mode: bool = os.getenv("MOCK_MODE", "false").lower() == "true"
+
     class Config:
         env_file = ".env"
         case_sensitive = False
+        extra = "ignore"
 
 
 # Global settings instance

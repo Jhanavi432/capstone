@@ -73,7 +73,8 @@ async def lifespan(app: FastAPI):
     orchestrator = ClaimOrchestrator(
         mcp_bridge=mcp_bridge,
         audit_logger=audit_logger,
-        claude_model=settings.claude_model,
+        model=settings.claude_model,
+        model_type="claude",
     )
 
     # Register orchestrator with claims API

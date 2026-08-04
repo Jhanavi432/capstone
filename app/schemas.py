@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional, Literal
 from datetime import datetime
+from uuid import UUID
 
 
 class ClaimState(BaseModel):
@@ -59,7 +60,7 @@ class SubmitClaimRequest(BaseModel):
 class ClaimResponse(BaseModel):
     """Claim response (mirrors DB row)"""
 
-    id: str
+    id: UUID
     claim_number: str
     status: str
     claimant_name: Optional[str]
@@ -82,8 +83,8 @@ class ClaimResponse(BaseModel):
 class AuditLogEntry(BaseModel):
     """Single tool call or decision in the audit log"""
 
-    id: str
-    claim_id: str
+    id: UUID
+    claim_id: UUID
     agent_name: str
     turn_number: int
     tool_name: Optional[str]

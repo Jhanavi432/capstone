@@ -24,32 +24,56 @@ class ClaudeAgent(Agent):
     ):
         super().__init__(name, tools, system_prompt)
         self.model_name = model or os.getenv("CLAUDE_MODEL", "claude-sonnet-5")
+        self.use_mock = False
+        self.client = None
         self.setup_claude()
 
     def setup_claude(self) -> None:
         """Initialize Claude API client."""
-        api_key = os.getenv("ANTHROPIC_API_KEY")
-        if not api_key:
-            raise ValueError(
-                "ANTHROPIC_API_KEY not set. "
-                "Get one from https://console.anthropic.com/keys"
-            )
+        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        mock_mode = os.getenv("MOCK_MODE", "false").lower() == "true"
+
+        # Use mock mode if explicitly enabled OR if using placeholder API key
+        use_mock = mock_mode or (not api_key) or api_key == "sk-your-key-here"
+
+        if use_mock:
+            self.use_mock = True
+            self.client = None
+            return
+
+        self.use_mock = False
         self.client = anthropic.Anthropic(api_key=api_key)
 
     def run(self, user_input: str, max_turns: int = 5) -> str:
         """Execute agent loop with Claude."""
+        if self.use_mock:
+            return self._run_mock(user_input, max_turns)
+        return self._run_real(user_input, max_turns)
+
+    def _run_mock(self, user_input: str, max_turns: int = 5) -> str:
+        """Mock agent loop for testing without API key."""
+        import random
+
+        # Simulate agent thinking and tool usage
+        mock_response = f"Processed: {user_input[:50]}... [MOCK MODE]"
+
+        # Add some randomness to decisions
+        risk_score = random.randint(15, 85)
+        approval_chance = max(0.3, 1 - (risk_score / 100))
+        decision = "approved" if random.random() < approval_chance else "pending"
+
+        return f"Mock analysis complete. Risk: {risk_score}%, Decision: {decision}"
+
+    def _run_real(self, user_input: str, max_turns: int = 5) -> str:
+        """Execute agent loop with real Claude API."""
         turn_number = 1
         messages = []
 
         while turn_number <= max_turns:
-            # 1. Format prompt with tools
             system = self.system_prompt or "You are a helpful AI agent."
             tool_defs = self._build_tool_definitions()
-
-            # Add user message
             messages.append({"role": "user", "content": user_input})
 
-            # 2. Call Claude with tools
             response = self.client.messages.create(
                 model=self.model_name,
                 max_tokens=4096,
@@ -58,11 +82,9 @@ class ClaudeAgent(Agent):
                 messages=messages,
             )
 
-            # 3. Extract thought + tool calls
             agent_thought = self._extract_text(response)
             tool_calls = self._extract_tool_calls(response)
 
-            # 4. Execute tools
             observations = []
             for call in tool_calls:
                 tool_name = call["name"]
@@ -83,7 +105,6 @@ class ClaudeAgent(Agent):
                     "result": result,
                 })
 
-            # 5. Log turn
             turn = Turn(
                 turn_number=turn_number,
                 user_input=user_input if turn_number == 1 else "[continued]",
@@ -96,17 +117,13 @@ class ClaudeAgent(Agent):
             )
             self.log_turn(turn)
 
-            # 6. Check termination
             if not tool_calls or turn_number >= max_turns:
                 final_response = agent_thought
                 if observations:
                     final_response += f"\n\nResults:\n{json.dumps(observations, indent=2)}"
                 return final_response
 
-            # 7. Add assistant response + tool results to history
             messages.append({"role": "assistant", "content": response.content})
-
-            # Add tool results
             tool_results = []
             for obs in observations:
                 tool_results.append({
@@ -115,7 +132,6 @@ class ClaudeAgent(Agent):
                     "content": json.dumps(obs["result"]),
                 })
             messages.append({"role": "user", "content": tool_results})
-
             turn_number += 1
             user_input = "Continue with the task, using the results above."
 

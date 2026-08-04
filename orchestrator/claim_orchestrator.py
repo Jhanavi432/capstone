@@ -131,7 +131,7 @@ class ClaimOrchestrator:
         tools_dict = {tool.name: tool for tool in tools_list}
 
         # 4. Instantiate agent
-        agent = agent_class(tools=tools_list, model=self.claude_model)
+        agent = agent_class(tools=tools_list, model=self.model)
 
         # 5. Build system context: embed claim state so agent understands current status
         context = f"""
