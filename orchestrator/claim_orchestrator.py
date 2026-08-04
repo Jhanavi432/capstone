@@ -1,9 +1,12 @@
 """
 Claim Orchestrator: Stages a claim through all 4 agents.
 Intake → Policy Validation → Fraud Risk → Decision
+
+Now supports both Claude and Gemini models.
 """
 
 import json
+import os
 from typing import Optional
 from agents.base import ClaimState, make_finalize_tool
 from agents.intake_agent import IntakeAgent
@@ -20,17 +23,27 @@ from orchestrator.audit import AuditLogger
 
 
 class ClaimOrchestrator:
-    """Orchestrates a claim through all processing stages"""
+    """Orchestrates a claim through all processing stages using Gemini or Claude"""
 
     def __init__(
         self,
         mcp_bridge: Optional[MCPToolBridge] = None,
         audit_logger: Optional[AuditLogger] = None,
-        claude_model: str = "claude-sonnet-5",
+        model: str = None,
+        model_type: str = "gemini",  # "gemini" or "claude"
     ):
         self.mcp_bridge = mcp_bridge
         self.audit_logger = audit_logger
-        self.claude_model = claude_model
+
+        # Determine model and type
+        if model_type == "gemini":
+            self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+            self.model_type = "gemini"
+        else:
+            self.model = model or os.getenv("CLAUDE_MODEL", "claude-sonnet-5")
+            self.model_type = "claude"
+
+        print(f"🤖 Orchestrator using {self.model_type.upper()} model: {self.model}")
 
     def run_claim(self, claim_state: ClaimState) -> ClaimState:
         """

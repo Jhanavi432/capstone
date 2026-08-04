@@ -1,4 +1,4 @@
-"""ClaimFlow AI Configuration"""
+"""ClaimFlow AI Configuration - Gemini Edition"""
 
 import os
 from pydantic_settings import BaseSettings
@@ -7,7 +7,11 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     """Application settings loaded from .env"""
 
-    # Claude API
+    # Gemini API (switched from Claude)
+    google_api_key: str = os.getenv("GOOGLE_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+
+    # Legacy Claude support (for backwards compatibility)
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
     claude_model: str = os.getenv("CLAUDE_MODEL", "claude-sonnet-5")
 

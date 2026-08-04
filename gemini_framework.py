@@ -1,7 +1,8 @@
 """
-Gemini-powered agent framework using google-generativeai.
+Gemini-powered agent framework with MCP server support.
 
-This extends the base framework with real LLM capabilities using Google Gemini.
+Uses Google Generative AI (Gemini) for ReAct agent loop with MCP-compatible tools.
+Replaces claude_framework.py for Gemini models.
 """
 
 import json
@@ -13,49 +14,62 @@ from agent_framework import Agent, Tool, Turn, ToolStatus
 
 
 class GeminiAgent(Agent):
-    """Agent powered by Google Gemini's function calling."""
+    """Agent powered by Google Gemini API with MCP support."""
 
-    def __init__(self, name: str, tools: list[Tool], system_prompt: str = "", model: str = "gemini-2.0-flash"):
+    def __init__(
+        self,
+        name: str,
+        tools: list[Tool],
+        system_prompt: str = "",
+        model: str | None = None
+    ):
         super().__init__(name, tools, system_prompt)
-        self.model_name = model
+        self.model_name = model or os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
         self.setup_gemini()
 
     def setup_gemini(self) -> None:
-        """Initialize Gemini API."""
-        api_key = os.getenv("GEMINI_API_KEY")
+        """Initialize Gemini API client."""
+        api_key = os.getenv("GOOGLE_API_KEY")
         if not api_key:
             raise ValueError(
-                "GEMINI_API_KEY not set. "
-                "Get one from https://aistudio.google.com/app/apikeys"
+                "GOOGLE_API_KEY not set. "
+                "Get one from https://makersuite.google.com/app/apikey"
             )
         genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel(
+        self.client = genai.GenerativeModel(
             self.model_name,
-            system_instruction=self.system_prompt or "You are a helpful AI agent.",
+            system_instruction=self.system_prompt or "You are a helpful AI agent."
         )
 
     def run(self, user_input: str, max_turns: int = 5) -> str:
-        """Execute agent loop: perceive → reason → act → observe → repeat."""
+        """Execute agent loop with Gemini."""
         turn_number = 1
-        conversation_history = []
+        messages = []
 
         while turn_number <= max_turns:
-            # Step 1: Send user input + tool definitions to Gemini
-            tool_defs = self._build_tool_definitions()
-            messages = conversation_history + [
-                {"role": "user", "parts": [{"text": user_input}]}
-            ]
+            # 1. Build tool definitions for Gemini
+            tool_defs = self._build_gemini_tool_definitions()
 
-            response = self.model.generate_content(
-                messages,
-                tools=tool_defs,
-            )
+            # 2. Add user message
+            messages.append({"role": "user", "parts": [user_input]})
 
-            # Step 2: Parse Gemini's response (thought + tool calls)
+            # 3. Call Gemini with tools
+            try:
+                if tool_defs:
+                    response = self.client.generate_content(
+                        messages,
+                        tools=[genai.protos.Tool(function_declarations=tool_defs)],
+                    )
+                else:
+                    response = self.client.generate_content(messages)
+            except Exception as e:
+                return f"Error calling Gemini API: {e}"
+
+            # 4. Extract thought + tool calls
             agent_thought = self._extract_text(response)
-            tool_calls = self._extract_tool_calls(response)
+            tool_calls = self._extract_gemini_tool_calls(response)
 
-            # Step 3: Execute tools
+            # 5. Execute tools
             observations = []
             for call in tool_calls:
                 tool_name = call["name"]
@@ -72,93 +86,98 @@ class GeminiAgent(Agent):
                 status, result = self.tools[tool_name].execute(args)
                 observations.append({
                     "tool": tool_name,
-                    "status": status.value,
+                    "status": status,
                     "result": result,
                 })
 
-            # Step 4: Log turn
+            # 6. Record turn
             turn = Turn(
-                turn_number=turn_number,
-                user_input=user_input if turn_number == 1 else "[continued]",
+                number=turn_number,
+                agent_name=self.name,
                 agent_thought=agent_thought,
-                tool_calls=tool_calls,
-                observations=observations,
-                final_response=agent_thought,  # Simplified; could be enhanced
-                lm_calls=1,
-                total_tokens=self._estimate_tokens(messages, response),
+                tool_calls=[c["name"] for c in tool_calls],
+                tool_results=observations,
             )
-            self.log_turn(turn)
+            self.turns.append(turn)
 
-            # Step 5: Break if no tool calls (task complete) or max turns reached
-            if not tool_calls or turn_number >= max_turns:
-                final_response = agent_thought
-                if observations:
-                    final_response += f"\n\nResults:\n{json.dumps(observations, indent=2)}"
-                return final_response
+            # 7. Check if done
+            if not tool_calls:
+                # No more tool calls, agent is done
+                return agent_thought
 
-            # Step 6: Add assistant response to history for next turn
-            conversation_history.append({"role": "user", "parts": [{"text": user_input}]})
-            conversation_history.append({"role": "model", "parts": response.parts})
-
-            # Add observations to context for next turn
-            obs_text = json.dumps(observations, indent=2)
-            conversation_history.append({
+            # 8. Add model response and observations for next turn
+            messages.append({
+                "role": "model",
+                "parts": [response]
+            })
+            observation_text = json.dumps(observations)
+            messages.append({
                 "role": "user",
-                "parts": [{"text": f"Tool results:\n{obs_text}"}]
+                "parts": [f"Tool results: {observation_text}"]
             })
 
+            user_input = f"Continue processing. Tool results: {observation_text}"
             turn_number += 1
-            user_input = "Continue with the task, using the results above."
 
-        return "Max turns reached."
+        return f"Max turns ({max_turns}) reached"
 
-    def _build_tool_definitions(self) -> list[dict]:
-        """Convert Tool objects to Gemini function definitions."""
-        tools_def = {
-            "function_declarations": [
-                {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": {
-                        "type": "OBJECT",
-                        "properties": tool.input_schema.get("properties", {}),
-                        "required": tool.input_schema.get("required", []),
-                    },
-                }
-                for tool in self.tools.values()
-            ]
-        }
-        return [tools_def]
+    def _build_gemini_tool_definitions(self) -> list:
+        """Convert tools to Gemini function declarations."""
+        tool_defs = []
+        for tool_name, tool in self.tools.items():
+            # Build parameter schema
+            parameters = {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            }
+
+            if tool.schema and "properties" in tool.schema:
+                parameters["properties"] = tool.schema["properties"]
+                parameters["required"] = tool.schema.get("required", [])
+
+            tool_def = {
+                "name": tool_name,
+                "description": tool.description or f"Tool: {tool_name}",
+                "parameters": parameters,
+            }
+            tool_defs.append(tool_def)
+
+        return tool_defs
 
     def _extract_text(self, response) -> str:
-        """Extract plain text from Gemini response."""
-        if response.parts:
-            for part in response.parts:
-                if hasattr(part, 'text'):
-                    return part.text
-        return "No response text"
+        """Extract text content from Gemini response."""
+        if hasattr(response, 'text'):
+            return response.text
+        if hasattr(response, 'content'):
+            text_parts = []
+            if hasattr(response.content, 'parts'):
+                for part in response.content.parts:
+                    if hasattr(part, 'text'):
+                        text_parts.append(part.text)
+            if text_parts:
+                return "".join(text_parts)
+        return ""
 
-    def _extract_tool_calls(self, response) -> list[dict]:
+    def _extract_gemini_tool_calls(self, response) -> list:
         """Extract function calls from Gemini response."""
         tool_calls = []
-        if response.parts:
-            for part in response.parts:
+
+        if not hasattr(response, 'content'):
+            return tool_calls
+
+        # Gemini returns function calls in content.parts
+        if hasattr(response.content, 'parts'):
+            for part in response.content.parts:
                 if hasattr(part, 'function_call'):
-                    call = part.function_call
+                    func_call = part.function_call
                     tool_calls.append({
-                        "name": call.name,
-                        "args": dict(call.args),
+                        "name": func_call.name,
+                        "args": dict(func_call.args) if func_call.args else {},
                     })
+
         return tool_calls
 
-    def _estimate_tokens(self, messages: list, response) -> int:
-        """Rough token estimation (Gemini doesn't expose token counts directly)."""
-        # Simplified: count words * 1.3 (rough LLM token estimate)
-        text_len = sum(len(str(m)) for m in messages)
-        return int(text_len / 4 * 1.3)
-
-
-def query(user_input: str, tools: list[Tool], system_prompt: str = "") -> str:
-    """Convenience function: single-turn agent query."""
-    agent = GeminiAgent("Agent", tools, system_prompt)
-    return agent.run(user_input, max_turns=1)
+    def _extract_tool_calls(self, response) -> list:
+        """Legacy method: extract tool calls (delegates to Gemini-specific method)."""
+        return self._extract_gemini_tool_calls(response)
